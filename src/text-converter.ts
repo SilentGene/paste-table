@@ -1,7 +1,7 @@
 import type { PasteTableSettings } from './settings';
 import { withRowNumber } from './table-builder';
 
-type SplitStrategy = 'tab' | 'pipe' | 'gap' | 'single';
+type SplitStrategy = 'box' | 'tab' | 'pipe' | 'gap' | 'single';
 
 /**
  * 获取非空行。
@@ -9,14 +9,125 @@ type SplitStrategy = 'tab' | 'pipe' | 'gap' | 'single';
 function getLines(text: string): string[] {
 	return text
 		.trim()
-		.split('\n')
+		.split(/\r?\n/)
 		.filter((l) => l.trim().length > 0);
+}
+
+// ── Box-drawing 表格（Claude Code / Codex 等 TUI 输出、psql 等） ──
+//
+//   ┌──────┬──────┐      ╔══════╦══════╗      ╭──────┬──────╮
+//   │ 水果 │ 颜色 │      ║ 水果 ║ 颜色 ║      │ 水果 │ 颜色 │
+//   ├──────┼──────┤      ╠══════╬══════╣      ├──────┼──────┤
+//   │ 苹果 │ 红色 │      ║ 苹果 ║ 红色 ║      │ 苹果 │ 红色 │
+//   └──────┴──────┘      ╚══════╩══════╝      ╰──────┴──────╯
+
+/** 列分隔用的竖线（细 / 粗 / 双线 / 虚线） */
+const BOX_VERTICAL = '│┃║╎╏┆┇┊┋';
+const BOX_VERTICAL_RE = new RegExp(`[${BOX_VERTICAL}]`);
+
+/** 一整行只由框线字符（U+2500–U+257F）和空白组成 → 边框/分隔行 */
+function isBoxBorderLine(line: string): boolean {
+	return /^[\u2500-\u257F\s]+$/.test(line) && /[\u2500-\u257F]/.test(line);
+}
+
+/** 以竖线开头和结尾的内容行 */
+function isBoxContentLine(line: string): boolean {
+	const t = line.trim();
+	return (
+		t.length >= 2 &&
+		BOX_VERTICAL.includes(t[0]!) &&
+		BOX_VERTICAL.includes(t[t.length - 1]!)
+	);
+}
+
+/**
+ * 所有行都是 box-drawing 的边框行或 `│…│` 内容行，且至少一行内容、一行边框。
+ */
+function isBoxTable(lines: string[]): boolean {
+	let content = 0;
+	let border = 0;
+	for (const line of lines) {
+		if (isBoxBorderLine(line)) border++;
+		else if (isBoxContentLine(line)) content++;
+		else return false;
+	}
+	return content >= 1 && border >= 1;
+}
+
+/** 拆分一行内容：去掉首尾竖线，按内部竖线切分，保留空单元格 */
+function splitBoxRow(line: string): string[] {
+	const t = line.trim();
+	return t
+		.slice(1, -1)
+		.split(BOX_VERTICAL_RE)
+		.map((cell) => cell.trim());
+}
+
+/** 合并同一单元格被折行的两段文本；CJK 之间不加空格 */
+function joinWrapped(a: string, b: string): string {
+	if (!a) return b;
+	if (!b) return a;
+	const cjk = /[\u3000-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
+	const sep = cjk.test(a[a.length - 1]!) && cjk.test(b[0]!) ? '' : ' ';
+	return a + sep + b;
+}
+
+/**
+ * 解析 box-drawing 表格。
+ *
+ * TUI 渲染器会把过长的单元格折成多行，并用 ├──┼──┤ 分隔每一个逻辑行。
+ * 因此：分隔行之间的多条内容行合并为一个逻辑行。
+ * 若表体内没有行间分隔（只有表头下一条分隔线），表体每条内容行就是一行。
+ */
+function parseBoxTable(lines: string[]): string[][] {
+	// 按边框/分隔行把内容行分组
+	const groups: string[][][] = [];
+	let current: string[][] = [];
+	for (const line of lines) {
+		if (isBoxBorderLine(line)) {
+			if (current.length > 0) groups.push(current);
+			current = [];
+		} else {
+			current.push(splitBoxRow(line));
+		}
+	}
+	if (current.length > 0) groups.push(current);
+
+	const mergeGroup = (group: string[][]): string[] => {
+		const cols = Math.max(...group.map((r) => r.length));
+		const merged: string[] = new Array<string>(cols).fill('');
+		for (const row of group) {
+			for (let c = 0; c < cols; c++) {
+				merged[c] = joinWrapped(merged[c]!, row[c] ?? '');
+			}
+		}
+		return merged;
+	};
+
+	let rows: string[][];
+	if (groups.length <= 1) {
+		// 只有外框、没有分隔行：每条内容行都是独立的一行
+		rows = groups[0] ?? [];
+	} else {
+		const [header, ...body] = groups;
+		rows = [mergeGroup(header!)];
+		if (body.length === 1) {
+			// 只有表头分隔线：表体每条内容行都是独立的一行
+			rows.push(...body[0]!);
+		} else {
+			for (const group of body) rows.push(mergeGroup(group));
+		}
+	}
+
+	// 单元格内的 ASCII 竖线需要转义，否则会破坏 Markdown 表格
+	return rows.map((row) => row.map((cell) => cell.replace(/\|/g, '\\|')));
 }
 
 /**
  * 选择最优分隔策略。接口语义：是表格 → 返回策略名；不是 → null。
  *
  * 顺序：
+ * 0. box   —— Box-drawing 框线表格（TUI 中 AI 输出的表格）
  * 1. tab   —— Tab 分隔（AI 复制最常见）
  * 2. pipe  —— | 分隔（已存在的 Markdown 表格）
  * 3. gap   —— 连续空格对齐（单元格内允许含单个空格）
@@ -27,6 +138,9 @@ function detectStrategy(
 	settings: PasteTableSettings,
 ): SplitStrategy | null {
 	if (lines.length < 2) return null;
+
+	// 策略 0：Box-drawing 框线表格
+	if (isBoxTable(lines)) return 'box';
 
 	// 策略 1：Tab 分隔
 	const tabLines = lines.filter((l) => l.includes('\t')).length;
@@ -69,6 +183,8 @@ function parseByStrategy(
 	settings: PasteTableSettings,
 ): string[][] {
 	switch (strategy) {
+		case 'box':
+			return parseBoxTable(lines);
 		case 'tab':
 			return lines.map((line) =>
 				line.split('\t').map((cell) => cell.trim()),

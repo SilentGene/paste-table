@@ -63,6 +63,7 @@ Batch caching   MSET / MGET          fewer network round-trips
   - `|` pipe-separated (existing or hand-written Markdown tables — reformatted cleanly)
   - N consecutive spaces (visually aligned columns with variable widths)
   - single spaces with consistent column counts (short tables with no spaces inside cells)
+  - box-drawing tables (`┌─┬─┐ │ ├─┼─┤`) rendered by AI agents in the terminal (Claude Code, Codex, …), including wrapped multi-line cells
 - **Never breaks your text**: content that doesn't look like a table is inserted as-is instead of being mangled.
 - **Row number column** (optional): prepends `# / 1 / 2 / 3 …` to the leftmost column.
 - **HTML fallback**: converts clipboard HTML `<table>` when the source provides one.

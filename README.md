@@ -67,6 +67,7 @@ Batch caching   MSET / MGET          fewer network round-trips
   - `|` pipe-separated (existing / hand-written Markdown tables — reformat them cleanly)
   - N consecutive spaces (visually aligned columns, including variable-width gaps)
   - single spaces with consistent column counts (short tables with no spaces inside cells)
+  - box-drawing tables (`┌─┬─┐ │ ├─┼─┤`) rendered by AI agents in the terminal (Claude Code, Codex, …), including wrapped multi-line cells
 - **Never breaks your text**: if the content doesn't look like a table, it is inserted as-is instead of being mangled.
 - **Row number column** (optional): prepends `# / 1 / 2 / 3 …` to the leftmost column.
 - **HTML fallback**: converts clipboard HTML `<table>` when the source provides one.
@@ -218,6 +219,7 @@ npm run lint       # lint
   - `|` 管道分隔（已存在的 / 手写的 Markdown 表格，顺手帮你格式化）
   - 连续 n 个空格（视觉对齐的列，列宽不一致也能处理）
   - 单空格但各行列数高度一致（短表格，单元格内不含空格）
+  - 框线字符表格（`┌─┬─┐ │ ├─┼─┤`），即 Claude Code、Codex 等 AI 在终端（TUI）中输出的表格，支持单元格折行合并
 - **不破坏原文**：判断不像表格的内容会原样插入，不会被弄乱
 - **数字排序列**（可选）：表格最左侧自动插入 `# / 1 / 2 / 3 …` 序号列
 - **HTML 保底**：剪贴板里确实有 HTML `<table>` 时也能转换
